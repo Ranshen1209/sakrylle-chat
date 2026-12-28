@@ -14,6 +14,7 @@ class LoopbackCallback {
 }
 
 Future<LoopbackCallback> startLoopbackServer({
+  String? expectedState,
   Duration timeout = const Duration(minutes: 5),
 }) {
   throw UnsupportedError('Loopback OAuth is not supported on this platform.');

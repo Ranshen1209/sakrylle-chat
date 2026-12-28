@@ -72,11 +72,25 @@ class AuthProvider extends ChangeNotifier {
       _lastLoginFailure != null && _lastLoginFailure != LoginFailure.cancelled;
 
   bool _bootstrapped = false;
+  bool _cleanupFailed = false;
+  bool get cleanupFailed => _cleanupFailed;
+  int _revision = 0;
+  bool _expired = false;
+  bool get sessionExpired => _expired;
+
+  void requireLogin() {
+    _revision++;
+    _expired = true;
+    _status = AuthStatus.loggedOut;
+    _isAuthorizing = false;
+    notifyListeners();
+  }
 
   /// 启动门控：确认登录态。已登录或可续期则进入应用，否则强制登录。
   Future<void> bootstrap(BuildContext context) async {
     if (_bootstrapped) return;
     _bootstrapped = true;
+    final revision = ++_revision;
 
     bool loggedIn = false;
     try {
@@ -90,11 +104,13 @@ class AuthProvider extends ChangeNotifier {
       loggedIn = false;
     }
 
+    if (revision != _revision) return;
     if (loggedIn) {
       if (context.mounted) {
         final settings = context.read<SettingsProvider>();
         final user = context.read<UserProvider>();
         await _syncTokenIntoProvider(settings);
+        if (revision != _revision) return;
         _startBackgroundSync(settings, user);
       }
       _status = AuthStatus.loggedIn;
@@ -107,23 +123,28 @@ class AuthProvider extends ChangeNotifier {
   /// 发起 OIDC 登录。成功返回 true 并进入应用，失败返回 false 并保持登出。
   Future<bool> login(BuildContext context) async {
     if (_isAuthorizing) return false;
+    final revision = ++_revision;
     _isAuthorizing = true;
     _lastLoginFailure = null;
     notifyListeners();
 
     try {
       await _authorize();
+      if (revision != _revision) return false;
       if (context.mounted) {
         final settings = context.read<SettingsProvider>();
         final user = context.read<UserProvider>();
         await _syncTokenIntoProvider(settings);
+        if (revision != _revision) return false;
         _startBackgroundSync(settings, user);
       }
+      _expired = false;
       _status = AuthStatus.loggedIn;
       _isAuthorizing = false;
       notifyListeners();
       return true;
     } catch (error) {
+      if (revision != _revision) return false;
       _lastLoginFailure = switch (error) {
         OAuthAuthorizationException(code: 'invalid_scope') =>
           LoginFailure.scopeNotAllowed,
@@ -142,10 +163,32 @@ class AuthProvider extends ChangeNotifier {
 
   /// 登出：撤销并清除本地令牌，回到登录门控。
   Future<void> logout(BuildContext context) async {
+    final revision = ++_revision;
+    final settings = context.read<SettingsProvider>();
+    final prior = settings.getProviderConfig(_sakrylleProviderKey);
+    final copy = prior.apiKey;
+    _expired = false;
+    _isAuthorizing = false;
+    _status = AuthStatus.loggedOut;
+    notifyListeners();
     try {
       await _logout();
-    } catch (_) {}
-    _status = AuthStatus.loggedOut;
+      if (revision != _revision) return;
+      final cfg = settings.getProviderConfig(_sakrylleProviderKey);
+      if (copy.isNotEmpty &&
+          copy != '__SECURE__' &&
+          cfg.apiKey == copy &&
+          cfg.baseUrl == 'https://api.sakrylle.com/v1' &&
+          (cfg.apiKeys?.isEmpty ?? true)) {
+        await settings.setProviderConfig(
+          _sakrylleProviderKey,
+          cfg.copyWith(apiKey: ''),
+        );
+      }
+      _cleanupFailed = false;
+    } catch (_) {
+      _cleanupFailed = true;
+    }
     notifyListeners();
   }
 
@@ -177,8 +220,10 @@ class AuthProvider extends ChangeNotifier {
     SettingsProvider settings,
     UserProvider user,
   ) async {
+    final revision = _revision;
     try {
       final info = await _userInfo();
+      if (revision != _revision) return;
       if (info != null) {
         final name =
             (info['name'] ?? info['preferred_username'] ?? info['email'])
@@ -191,7 +236,9 @@ class AuthProvider extends ChangeNotifier {
     } catch (_) {}
 
     try {
+      if (revision != _revision) return;
       await _refreshCatalog(settings, _sakrylleProviderKey);
+      if (revision != _revision) return;
       await settings.ensureSakrylleDefaultChatModel(
         providerKey: _sakrylleProviderKey,
       );

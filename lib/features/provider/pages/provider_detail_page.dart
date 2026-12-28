@@ -38,7 +38,6 @@ import '../../provider/widgets/provider_avatar.dart';
 import '../../../utils/model_grouping.dart';
 import '../../../core/services/auth/sakrylle_oauth_service.dart';
 import '../../../core/services/sakrylle/sakrylle_catalog_service.dart';
-import '../../../core/providers/user_provider.dart';
 import '../../../theme/app_font_weights.dart';
 import 'package:sakrylle_chat/theme/app_semantic_colors.dart';
 import 'package:sakrylle_chat/shared/widgets/section_card.dart';
@@ -89,7 +88,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
   String _claudePromptCachingTtl = ProviderConfig.claudePromptCachingTtl5m;
 
   // Sakrylle 商业客户端：仅展示余额/模型分组/Base URL/API 路径/OIDC 登录。
-  bool get _isSakrylle => widget.keyName.toLowerCase().contains('sakrylle');
+  bool get _isSakrylle => widget.keyName == 'Sakrylle API';
   bool _sakrylleRefreshing = false;
 
   @override
@@ -596,39 +595,6 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
       );
     } finally {
       if (mounted) setState(() => _sakrylleRefreshing = false);
-    }
-  }
-
-  /// 登录成功回调：自动刷新模型目录 + 同步用户名（失败不阻断）。
-  Future<void> _onSakrylleLoggedIn(String token) async {
-    if (token.isEmpty) return;
-    final settings = context.read<SettingsProvider>();
-    try {
-      await SakrylleCatalogService.refreshInto(
-        settings,
-        widget.keyName,
-        displayName: widget.displayName,
-      );
-      await settings.ensureSakrylleDefaultChatModel(
-        providerKey: widget.keyName,
-      );
-      if (mounted) setState(() {});
-    } catch (_) {
-      // 自动刷新失败不阻断登录；用户可手动点刷新。
-    }
-    if (!mounted) return;
-    try {
-      final info = await SakrylleOAuthService.instance.userInfo;
-      final name =
-          info?['name'] as String? ??
-          info?['preferred_username'] as String? ??
-          info?['email'] as String? ??
-          '';
-      if (name.isNotEmpty && mounted) {
-        await context.read<UserProvider>().setName(name);
-      }
-    } catch (_) {
-      // 用户名同步失败忽略。
     }
   }
 
@@ -1591,13 +1557,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
         if (!(_kind == ProviderKind.google && _vertexAI)) ...[
           // OAuth login button for Sakrylle API
           if (_isSakrylle) ...[
-            _SakrylleOAuthSection(
-              onTokenReceived: (token) {
-                _keyCtrl.text = token;
-                _save();
-                _onSakrylleLoggedIn(token);
-              },
-            ),
+            const _SakrylleOAuthSection(),
             const SizedBox(height: 12),
             _buildSakrylleModelGroups(context, cs, l10n),
             const SizedBox(height: 12),
@@ -1634,7 +1594,9 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
               widget.keyName,
               displayName: widget.displayName,
             ).baseUrl,
-            enabled: widget.keyName.toLowerCase() != 'kelivoin',
+            enabled:
+                widget.keyName != 'Sakrylle API' &&
+                widget.keyName.toLowerCase() != 'kelivoin',
             onChanged: (_) => _save(),
           ),
         ],
@@ -1647,6 +1609,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
             label: l10n.providerDetailPageApiPathLabel,
             controller: _pathCtrl,
             enabled:
+                widget.keyName != 'Sakrylle API' &&
                 widget.keyName.toLowerCase() != 'openai' &&
                 widget.keyName.toLowerCase() != 'tensdaq',
             hint: '/chat/completions',
@@ -5188,8 +5151,7 @@ class _PromptCachingTtlSegment extends StatelessWidget {
 
 /// OAuth login section for Sakrylle API provider.
 class _SakrylleOAuthSection extends StatefulWidget {
-  final void Function(String token) onTokenReceived;
-  const _SakrylleOAuthSection({required this.onTokenReceived});
+  const _SakrylleOAuthSection();
 
   @override
   State<_SakrylleOAuthSection> createState() => _SakrylleOAuthSectionState();
@@ -5221,52 +5183,45 @@ class _SakrylleOAuthSectionState extends State<_SakrylleOAuthSection> {
               info['email'] as String? ??
               '';
         });
-        final token = await oauth.getValidAccessToken();
-        if (token.isNotEmpty) {
-          widget.onTokenReceived(token);
-        }
       }
     }
   }
 
   Future<void> _login() async {
+    if (_loading) return;
     setState(() => _loading = true);
     try {
-      final oauth = SakrylleOAuthService.instance;
-      final tokens = await oauth.authorize();
+      final auth = context.read<AuthProvider>();
+      final ok = await auth.login(context);
       if (!mounted) return;
-      setState(() {
-        _isLoggedIn = true;
-        _loading = false;
-      });
-      final info = await oauth.userInfo;
-      if (mounted) {
-        setState(() {
-          _userName =
-              info?['name'] as String? ??
-              info?['preferred_username'] as String? ??
-              info?['email'] as String? ??
-              '';
-        });
+      if (ok) {
+        setState(() => _isLoggedIn = true);
+      } else if (auth.lastLoginFailed) {
+        final l10n = AppLocalizations.of(context)!;
+        final message = auth.lastLoginFailure == LoginFailure.scopeNotAllowed
+            ? l10n.loginPageScopeRejected
+            : l10n.loginPageFailed;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
       }
-      widget.onTokenReceived(tokens.accessToken);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      final l10n = AppLocalizations.of(context)!;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.sakrylleLoginFailed(e.toString()))),
-      );
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _logout() async {
+    if (_loading) return;
     setState(() {
+      _loading = true;
       _isLoggedIn = false;
       _userName = '';
     });
-    widget.onTokenReceived('');
-    await context.read<AuthProvider>().logout(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final work = context.read<AuthProvider>().logout(context);
+    if (navigator.mounted) navigator.popUntil((route) => route.isFirst);
+    await work;
+    if (mounted) setState(() => _loading = false);
   }
 
   @override

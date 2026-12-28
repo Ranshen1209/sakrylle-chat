@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'app_database.dart';
 import 'business_data.dart';
 import 'business_repository.dart';
+import 'business_settings_router.dart';
 
 /// Device state stays in SQLite at runtime, but must not travel in a backup.
 final class BackupPortability {
@@ -42,8 +43,28 @@ final class BackupPortability {
     return BusinessSnapshot(
       entities: entities,
       preferences: {...source.preferences}
-        ..removeWhere((key, _) => devicePreferenceKeys.contains(key)),
+        ..removeWhere(
+          (key, _) =>
+              devicePreferenceKeys.contains(key) ||
+              BusinessKeyRegistry.classify(key) ==
+                  BusinessKeyDisposition.localOnly,
+        ),
     );
+  }
+
+  /// First reviewed v3 preferences. Keep separate from the full v2 writer.
+  static Map<String, Object> portableAppearance(Map<String, Object> prefs) {
+    const modes = {'light', 'dark', 'system'};
+    const palettes = {'monet_purple', 'default', 'blue'};
+    final mode = prefs['theme_mode_v1'];
+    final palette = prefs['theme_palette_v1'];
+    final dynamicColor = prefs['use_dynamic_color_v1'];
+    return {
+      if (mode is String && modes.contains(mode)) 'theme_mode_v1': mode,
+      if (palette is String && palettes.contains(palette))
+        'theme_palette_v1': palette,
+      if (dynamicColor is bool) 'use_dynamic_color_v1': dynamicColor,
+    };
   }
 
   static BusinessEntityValue _withoutLinkedDefault(

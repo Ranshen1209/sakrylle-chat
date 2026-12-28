@@ -11714,6 +11714,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get loginPageSessionExpired =>
+      'Your session has expired. Sign in again.';
+
+  @override
   String get loginPageScopeRejected =>
       'The sign-in permissions do not match this app’s server registration. Please contact Sakrylle support. (invalid_scope)';
 }

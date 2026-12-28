@@ -21028,6 +21028,12 @@ abstract class AppLocalizations {
   /// **'Login failed: {error}'**
   String sakrylleLoginFailed(String error);
 
+  /// No description provided for @loginPageSessionExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Your session has expired. Sign in again.'**
+  String get loginPageSessionExpired;
+
   /// No description provided for @loginPageScopeRejected.
   ///
   /// In en, this message translates to:

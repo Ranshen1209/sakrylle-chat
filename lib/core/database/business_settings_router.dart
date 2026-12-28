@@ -179,6 +179,11 @@ final class BusinessKeyRegistry {
   };
 
   static BusinessKeyDisposition classify(String key) {
+    if (key.startsWith('secure_fallback.') ||
+        key.startsWith('sakrylle_chat.oauth.') ||
+        key.startsWith('sakrylle_chat.apikey.')) {
+      return BusinessKeyDisposition.localOnly;
+    }
     if (BusinessEntityKind.values.any((kind) => kind.sourceKey == key)) {
       return BusinessKeyDisposition.entity;
     }

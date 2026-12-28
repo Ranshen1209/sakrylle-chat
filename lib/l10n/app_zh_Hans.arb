@@ -5257,5 +5257,6 @@
   "ttsServicesValidationReferenceIdRequired": "音色／参考 ID 不能为空",
   "ttsServicesValidationInstructionRequired": "音色描述不能为空",
   "ttsServicesValidationSampleRate": "{format} 格式要求使用 {rates} Hz。",
+  "loginPageSessionExpired": "会话已过期，请重新登录。",
   "loginPageScopeRejected": "登录所需权限与此应用的服务端登记不一致，请联系 Sakrylle 支持。（invalid_scope）"
 }

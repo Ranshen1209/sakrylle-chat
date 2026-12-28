@@ -47,6 +47,7 @@ import 'core/providers/s3_backup_provider.dart';
 import 'core/providers/backup_reminder_provider.dart';
 import 'core/providers/hotkey_provider.dart';
 import 'core/providers/auth_provider.dart';
+import 'core/services/auth/sakrylle_oauth_service.dart';
 import 'features/auth/pages/login_page.dart';
 import 'core/providers/workspace_provider.dart';
 import 'core/services/workspace/workspace_binding_actions.dart';
@@ -519,7 +520,7 @@ class _RestoreProgressApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ThemePalettes.defaultPalette;
+    final palette = ThemePalettes.monetPurple;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Kelivo',
@@ -545,7 +546,7 @@ class _RestoreFailureApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ThemePalettes.defaultPalette;
+    final palette = ThemePalettes.monetPurple;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Kelivo',
@@ -632,7 +633,7 @@ class MigrationApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ThemePalettes.defaultPalette;
+    final palette = ThemePalettes.monetPurple;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Kelivo',
@@ -1201,9 +1202,20 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> {
   bool _bootstrapTriggered = false;
 
+  void _expired() {
+    if (mounted) context.read<AuthProvider>().requireLogin();
+  }
+
+  @override
+  void dispose() {
+    SakrylleOAuthService.instance.expired.removeListener(_expired);
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    SakrylleOAuthService.instance.expired.addListener(_expired);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_bootstrapTriggered) return;
       _bootstrapTriggered = true;

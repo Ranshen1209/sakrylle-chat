@@ -4,6 +4,22 @@ import 'package:sakrylle_chat/core/services/auth/sakrylle_oauth_service.dart';
 
 void main() {
   group('oauthCallbackParameters', () {
+    test('refuses duplicates, mixed sources and conflicting results', () {
+      for (final suffix in [
+        '?state=a&state=b&code=c',
+        '?code=c&state=a&error=denied',
+        '?state=a#code=c',
+        '#state=a&code=c&code=d',
+      ]) {
+        expect(
+          () => oauthCallbackParameters(
+            Uri.parse('sakrylle-chat://oauth/callback$suffix'),
+          ),
+          throwsFormatException,
+        );
+      }
+    });
+
     test('reads OAuth parameters from query string callbacks', () {
       final params = oauthCallbackParameters(
         Uri.parse('sakrylle-chat://oauth/callback?code=abc&state=state-1'),

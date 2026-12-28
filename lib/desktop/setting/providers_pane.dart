@@ -1380,20 +1380,8 @@ class _DesktopProviderDetailPaneState
               ],
 
               // OAuth login button for Sakrylle API
-              if (widget.providerKey.toLowerCase().contains('sakrylle')) ...[
-                _SakrylleOAuthSection(
-                  onTokenReceived: (token) async {
-                    _apiKeyCtrl.text = token;
-                    final old = sp.getProviderConfig(
-                      widget.providerKey,
-                      defaultName: widget.displayName,
-                    );
-                    await sp.setProviderConfig(
-                      widget.providerKey,
-                      old.copyWith(apiKey: token),
-                    );
-                  },
-                ),
+              if (widget.providerKey == 'Sakrylle API') ...[
+                const _SakrylleOAuthSection(),
                 const SizedBox(height: 12),
               ],
               if (widget.providerKey.toLowerCase() == '随想ai中转站') ...[
@@ -1523,7 +1511,7 @@ class _DesktopProviderDetailPaneState
               ],
 
               // API Key (hidden when Google Vertex)
-              if (!widget.providerKey.toLowerCase().contains('sakrylle') &&
+              if (widget.providerKey != 'Sakrylle API' &&
                   !(kind == ProviderKind.google && (cfg.vertexAI == true))) ...[
                 Row(
                   children: [
@@ -1655,7 +1643,7 @@ class _DesktopProviderDetailPaneState
                 const SizedBox(height: 6),
                 Focus(
                   onFocusChange: (has) async {
-                    if (!has) {
+                    if (!has && widget.providerKey != 'Sakrylle API') {
                       final v = _baseUrlCtrl.text;
                       final old = sp.getProviderConfig(
                         widget.providerKey,
@@ -1668,6 +1656,7 @@ class _DesktopProviderDetailPaneState
                     }
                   },
                   child: TextField(
+                    enabled: widget.providerKey != 'Sakrylle API',
                     controller: _baseUrlCtrl,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) async {
@@ -1951,7 +1940,7 @@ class _DesktopProviderDetailPaneState
                 const SizedBox(height: 6),
                 Focus(
                   onFocusChange: (has) async {
-                    if (!has) {
+                    if (!has && widget.providerKey != 'Sakrylle API') {
                       final v = _apiPathCtrl.text;
                       final old = sp.getProviderConfig(
                         widget.providerKey,
@@ -1964,6 +1953,7 @@ class _DesktopProviderDetailPaneState
                     }
                   },
                   child: TextField(
+                    enabled: widget.providerKey != 'Sakrylle API',
                     controller: _apiPathCtrl,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) async {
@@ -3017,6 +3007,9 @@ class _DesktopProviderDetailPaneState
                                       row(
                                         l10n.providerDetailPageBalanceApiPathLabel,
                                         TextField(
+                                          enabled:
+                                              widget.providerKey !=
+                                              'Sakrylle API',
                                           controller: _balanceApiPathCtrl,
                                           style: TextStyle(fontSize: 13),
                                           decoration: _proxyInputDecoration(
@@ -7163,8 +7156,7 @@ class _CardPressState extends State<_CardPress> {
 // ===== Sakrylle OAuth Section =====
 
 class _SakrylleOAuthSection extends StatefulWidget {
-  final void Function(String token) onTokenReceived;
-  const _SakrylleOAuthSection({required this.onTokenReceived});
+  const _SakrylleOAuthSection();
 
   @override
   State<_SakrylleOAuthSection> createState() => _SakrylleOAuthSectionState();
@@ -7196,54 +7188,45 @@ class _SakrylleOAuthSectionState extends State<_SakrylleOAuthSection> {
               info['email'] as String? ??
               '';
         });
-        final token = await oauth.getValidAccessToken();
-        if (token.isNotEmpty) {
-          widget.onTokenReceived(token);
-        }
       }
     }
   }
 
   Future<void> _login() async {
+    if (_loading) return;
     setState(() => _loading = true);
     try {
-      final oauth = SakrylleOAuthService.instance;
-      final tokens = await oauth.authorize();
+      final auth = context.read<AuthProvider>();
+      final ok = await auth.login(context);
       if (!mounted) return;
-      setState(() {
-        _isLoggedIn = true;
-        _loading = false;
-      });
-      final info = await oauth.userInfo;
-      if (mounted) {
-        setState(() {
-          _userName =
-              info?['name'] as String? ??
-              info?['preferred_username'] as String? ??
-              info?['email'] as String? ??
-              '';
-        });
+      if (ok) {
+        setState(() => _isLoggedIn = true);
+      } else if (auth.lastLoginFailed) {
+        final l10n = AppLocalizations.of(context)!;
+        final message = auth.lastLoginFailure == LoginFailure.scopeNotAllowed
+            ? l10n.loginPageScopeRejected
+            : l10n.loginPageFailed;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
       }
-      widget.onTokenReceived(tokens.accessToken);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      final l10n = AppLocalizations.of(context)!;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.sakrylleLoginFailed(e.toString()))),
-      );
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _logout() async {
-    final oauth = SakrylleOAuthService.instance;
-    await oauth.logout();
-    if (!mounted) return;
+    if (_loading) return;
     setState(() {
+      _loading = true;
       _isLoggedIn = false;
       _userName = '';
     });
-    widget.onTokenReceived('');
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final work = context.read<AuthProvider>().logout(context);
+    if (navigator.mounted) navigator.popUntil((route) => route.isFirst);
+    await work;
+    if (mounted) setState(() => _loading = false);
   }
 
   @override

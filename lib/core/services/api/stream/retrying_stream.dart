@@ -33,6 +33,7 @@ Stream<T> retryingStream<T>({
     var yielded = false;
     try {
       await for (final item in attempt(i)) {
+        if (isCancelled()) return;
         yielded = true;
         yield item;
       }
@@ -46,6 +47,7 @@ Stream<T> retryingStream<T>({
       if (i >= maxRetries || !shouldRetry(e)) rethrow;
       final delay = backoffDelay(i, options);
       await onRetry?.call(i, delay, e);
+      if (isCancelled()) throw http.ClientException('cancelled');
       // retryEvent is built here, at backoff start, so RetryPending.retryAt
       // is an absolute deadline rather than "now + delay" after persistence.
       final event = retryEvent?.call(i, delay, e);

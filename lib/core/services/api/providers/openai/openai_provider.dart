@@ -883,6 +883,9 @@ Stream<StreamChunk> sendOpenAIStream(
     recoverAdjacentJsonDataRecords: config.useResponseApi != true,
   )) {
     final data = event.data;
+    if (config.id == 'Sakrylle API' && event.event == 'error') {
+      throw const HttpException('stream_failed');
+    }
     if (data.isNotEmpty && data != '[DONE]') {
       throwIfInBandStreamError(data);
     }
@@ -1016,6 +1019,15 @@ Stream<StreamChunk> sendOpenAIStream(
           ..clear()
           ..addAll(decoder.toolCalls);
         finishReason = decoder.finishReason;
+        if (config.id == 'Sakrylle API' &&
+            const {
+              'error',
+              'failed',
+              'cancelled',
+              'incomplete',
+            }.contains(finishReason)) {
+          throw const HttpException('stream_failed');
+        }
         usage = decoder.usage ?? usage;
         if (usage != null) totalTokens = usage.totalTokens;
         approxCompletionChars = decoder.approxCompletionChars;
@@ -1199,6 +1211,13 @@ Stream<StreamChunk> sendOpenAIStream(
     } catch (e) {
       // Skip malformed JSON
     }
+  }
+
+  if (config.id == 'Sakrylle API' &&
+      (config.useResponseApi == true ||
+          finishReason != 'stop' ||
+          toolAcc.isNotEmpty)) {
+    throw const HttpException('stream_truncated');
   }
 
   // Fallback: provider closed SSE without sending [DONE]

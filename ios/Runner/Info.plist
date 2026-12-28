@@ -47,7 +47,6 @@
 			<string>com.sakrylle.chat.oauth-return</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>sakrylle-chat</string>
 				<string>com.sakrylle.chat</string>
 			</array>
 		</dict>

@@ -4,7 +4,7 @@
     "start_url": ".",
     "display": "standalone",
     "background_color": "#4A3F66",
-    "theme_color": "#0175C2",
+    "theme_color": "#5E4F86",
     "description": "An LLM chat client.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,

@@ -33,8 +33,13 @@ bool shouldRetryError(
 }) {
   if (isUserCancelError(error)) return false;
   final text = error.toString();
+  if (error is HttpException &&
+      const {'stream_failed', 'stream_truncated'}.contains(error.message)) {
+    return false;
+  }
   if (_containsKeyword(text, o.stopKeywords)) return false;
   final status = httpStatusFromError(error);
+  if (status == 401 || status == 403) return false;
   // Transport failures (timeout, disconnect) must honor [retryOnNetworkError]
   // and must not match the "timeout" retry keyword first.
   if (_isRetryableNetworkError(error, status)) {

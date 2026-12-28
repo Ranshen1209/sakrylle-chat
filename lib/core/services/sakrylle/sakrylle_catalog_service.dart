@@ -42,30 +42,47 @@ class SakrylleCatalogService {
   static Future<List<SakrylleGroupedModel>> fetchGroupedModels(
     String baseUrl,
   ) async {
+    const gateway = 'https://api.sakrylle.com/v1';
+    if (baseUrl != gateway && baseUrl != '$gateway/') {
+      throw const SakrylleCatalogException('Invalid catalog origin');
+    }
     final token = await SakrylleOAuthService.instance.getValidAccessToken();
     if (token.isEmpty) {
       throw const SakrylleCatalogException('Not logged in');
     }
-    final base = baseUrl.endsWith('/')
-        ? baseUrl.substring(0, baseUrl.length - 1)
-        : baseUrl;
-    final uri = Uri.parse('$base/models?groups=all');
-    http.Response res;
+    final uri = Uri.parse('$gateway/models?groups=all');
+    final request = http.Request('GET', uri)
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer $token';
+    final client = http.Client();
+    final http.Response res;
     try {
-      res = await http.get(uri, headers: {'Authorization': 'Bearer $token'});
-    } catch (e) {
-      throw SakrylleCatalogException(e.toString());
+      res = await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      throw const SakrylleCatalogException('Catalog unavailable');
+    } finally {
+      client.close();
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw SakrylleCatalogException('HTTP ${res.statusCode}: ${res.body}');
+      throw SakrylleCatalogException('HTTP ${res.statusCode}');
     }
     final Map<String, dynamic> decoded;
     try {
       decoded = jsonDecode(res.body) as Map<String, dynamic>;
-    } catch (e) {
-      throw SakrylleCatalogException('Invalid JSON: $e');
+    } catch (_) {
+      throw const SakrylleCatalogException('Invalid catalog');
     }
-    return parseGroupedModels(decoded);
+    if (decoded['data'] is! List) {
+      throw const SakrylleCatalogException('Missing catalog data');
+    }
+    final models = parseGroupedModels(decoded);
+    if (models.isEmpty) {
+      throw const SakrylleCatalogException('No routable models');
+    }
+    return models;
   }
 
   /// 解析 `/v1/models?groups=all` 的响应体为分组模型列表（纯函数，便于测试）。

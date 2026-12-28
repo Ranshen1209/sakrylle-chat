@@ -21,6 +21,26 @@ Map<String, Object> _workspace(String id, {bool linked = false}) => {
 };
 
 void main() {
+  test('appearance export only accepts reviewed scalar values', () {
+    final prefs = <String, Object>{
+      'use_dynamic_color_v1': false,
+      'theme_mode_v1': 'dark',
+      'theme_palette_v1': '{"marker":"synthetic"}',
+      's3_config_v1': '{"sessionToken":"synthetic"}',
+      'secure_fallback.example': 'synthetic',
+      'unknown': 'synthetic',
+    };
+    expect(BackupPortability.portableAppearance(prefs), {
+      'theme_mode_v1': 'dark',
+      'use_dynamic_color_v1': false,
+    });
+    expect(prefs.length, 6);
+    expect(
+      BusinessKeyRegistry.classify('secure_fallback.example'),
+      BusinessKeyDisposition.localOnly,
+    );
+  });
+
   late AppDatabase database;
   late BusinessRepository repository;
   late ExtensionEntityStore store;

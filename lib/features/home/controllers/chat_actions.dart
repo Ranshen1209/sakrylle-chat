@@ -269,6 +269,7 @@ class ChatActions {
 
   /// Called when conversation loading state changes.
   void Function(String conversationId, bool loading)? onLoadingChanged;
+  void Function(String conversationId)? onCompletedAndDetached;
 
   /// Called when stream content is updated (for throttled updates).
   void Function(String messageId, String content, int totalTokens)?
@@ -2280,11 +2281,12 @@ class ChatActions {
         parseMarkdownImageLinks: ctx.settings.sendMarkdownImageLinksAsImages,
       );
 
-      final sub = listenSequentiallyToStream<StreamChunk>(
+      late final StreamSubscription<StreamChunk> sub;
+      sub = listenSequentiallyToStream<StreamChunk>(
         stream: stream,
         onData: (chunk) => _handleStreamChunk(chunk, state),
         onError: (error, stackTrace) => _handleStreamError(error, state),
-        onDone: () => _handleStreamDone(state),
+        onDone: () => _handleStreamDone(state, sub),
       );
       _conversationStreams[conversationId] = sub;
     } catch (e) {
@@ -2765,7 +2767,10 @@ class ChatActions {
   }
 
   /// Handle stream done callback.
-  Future<void> _handleStreamDone(stream_ctrl.StreamingState state) async {
+  Future<void> _handleStreamDone(
+    stream_ctrl.StreamingState state,
+    StreamSubscription<StreamChunk> owner,
+  ) async {
     final conversationId = state.conversationId;
     final messageId = state.messageId;
 
@@ -2801,7 +2806,12 @@ class ChatActions {
     // The source stream is already done and this handler runs inside the
     // sequential drain; awaiting the barrier cancel here would wait on this
     // very drain and never complete, so only drop the map entry.
-    _conversationStreams.remove(conversationId);
+    if (identical(_conversationStreams[conversationId], owner)) {
+      _conversationStreams.remove(conversationId);
+      if (state.terminalPersisted && !isStopping(conversationId)) {
+        onCompletedAndDetached?.call(conversationId);
+      }
+    }
   }
 
   // ============================================================================

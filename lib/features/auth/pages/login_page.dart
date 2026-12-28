@@ -47,7 +47,9 @@ class LoginPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    l10n.loginPageSubtitle,
+                    auth.sessionExpired
+                        ? l10n.loginPageSessionExpired
+                        : l10n.loginPageSubtitle,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 14,

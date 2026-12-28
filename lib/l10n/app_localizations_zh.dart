@@ -11203,6 +11203,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get loginPageSessionExpired => '会话已过期，请重新登录。';
+
+  @override
   String get loginPageScopeRejected =>
       '登录所需权限与此应用的服务端登记不一致，请联系 Sakrylle 支持。（invalid_scope）';
 }
@@ -22404,6 +22407,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String sakrylleLoginFailed(String error) {
     return '登录失败：$error';
   }
+
+  @override
+  String get loginPageSessionExpired => '会话已过期，请重新登录。';
 
   @override
   String get loginPageScopeRejected =>
@@ -33612,6 +33618,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String sakrylleLoginFailed(String error) {
     return '登入失敗：$error';
   }
+
+  @override
+  String get loginPageSessionExpired => '工作階段已逾期，請重新登入。';
 
   @override
   String get loginPageScopeRejected =>

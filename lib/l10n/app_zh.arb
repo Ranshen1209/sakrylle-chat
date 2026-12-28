@@ -5257,5 +5257,6 @@
       }
     }
   },
+  "loginPageSessionExpired": "会话已过期，请重新登录。",
   "loginPageScopeRejected": "登录所需权限与此应用的服务端登记不一致，请联系 Sakrylle 支持。（invalid_scope）"
 }

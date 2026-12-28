@@ -69,15 +69,41 @@ class OidcIdTokenValidator {
   final int _clockSkewSeconds;
 
   OidcConfiguration? _configuration;
-  JsonWebKeyStore? _keyStore;
+  final _age = Stopwatch()..start();
+  Duration? _configuredAt;
+  Duration? _keysAt;
+  Duration? _lastForced;
+  Map<String, JsonWebKeyStore>? _keys;
+  Future<Map<String, JsonWebKeyStore>>? _loadingKeys;
+  Future<OidcConfiguration>? _discovering;
+
+  Future<http.Response> _get(Uri uri) async {
+    final request = http.Request('GET', uri)..followRedirects = false;
+    final response = await _httpClient.send(request);
+    return http.Response.fromStream(response);
+  }
 
   Future<OidcConfiguration> get configuration async {
     final cached = _configuration;
-    if (cached != null) return cached;
+    if (cached != null &&
+        _age.elapsed - _configuredAt! < const Duration(hours: 1)) {
+      return cached;
+    }
+    final pending = _discovering;
+    if (pending != null) return pending;
+    final next = _discover();
+    _discovering = next;
+    try {
+      return await next;
+    } finally {
+      if (identical(_discovering, next)) _discovering = null;
+    }
+  }
 
-    final response = await _httpClient.get(
-      _issuer.replace(path: '/.well-known/openid-configuration'),
-    );
+  Future<OidcConfiguration> _discover() async {
+    final response = await _get(
+      _issuer.resolve('/.well-known/openid-configuration'),
+    ).timeout(const Duration(seconds: 10));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw OidcValidationException(
         'OIDC discovery failed: ${response.statusCode}',
@@ -89,6 +115,19 @@ class OidcIdTokenValidator {
     if (config.issuer.toString() != _issuer.toString()) {
       throw OidcValidationException('OIDC discovery issuer mismatch');
     }
+    void check(Uri? actual, String path) {
+      if (actual != null &&
+          actual.toString() != _issuer.resolve(path).toString()) {
+        throw const OidcValidationException('Unexpected discovery endpoint');
+      }
+    }
+
+    check(config.authorizationEndpoint, '/oauth/authorize');
+    check(config.tokenEndpoint, '/oauth/token');
+    check(config.jwksUri, '/.well-known/jwks.json');
+    check(config.revocationEndpoint, '/oauth/revoke');
+    check(config.endSessionEndpoint, '/oauth/logout');
+    _configuredAt = _age.elapsed;
     _configuration = config;
     return config;
   }
@@ -101,12 +140,42 @@ class OidcIdTokenValidator {
       throw const OidcValidationException('Missing id_token');
     }
 
-    final keyStore = await _getKeyStore();
-    final jwt = await JsonWebToken.decodeAndVerify(idToken, keyStore);
+    final parts = idToken.split('.');
+    if (parts.length != 3 ||
+        parts.any((part) => part.isEmpty) ||
+        idToken.length > 32768) {
+      throw const OidcValidationException('Invalid JWS');
+    }
+    final header = _decodeObject(
+      utf8.decode(base64Url.decode(base64Url.normalize(parts.first))),
+      'JWS header',
+    );
+    final kid = header['kid'];
+    if (header['alg'] != 'RS256' ||
+        kid is! String ||
+        kid.trim().isEmpty ||
+        header.keys.any((k) => !const {'alg', 'kid', 'typ'}.contains(k))) {
+      throw const OidcValidationException('Unexpected signing parameters');
+    }
+    final store = await _keyFor(kid);
+    final JsonWebToken jwt;
+    try {
+      jwt = await JsonWebToken.decodeAndVerify(idToken, store);
+    } catch (_) {
+      throw const OidcValidationException('Invalid signed id_token');
+    }
     final claims = jwt.claims.toJson();
 
     _validateIssuer(claims['iss']);
     _validateAudience(claims['aud']);
+    final sub = claims['sub'];
+    if (sub is! String ||
+        sub.trim().isEmpty ||
+        (claims.containsKey('azp') && claims['azp'] != _clientId)) {
+      throw const OidcValidationException(
+        'Invalid subject or authorized party',
+      );
+    }
     _validateTimeClaims(claims);
     if (expectedNonce != null) {
       _validateNonce(claims['nonce'], expectedNonce);
@@ -115,12 +184,43 @@ class OidcIdTokenValidator {
     return claims;
   }
 
-  Future<JsonWebKeyStore> _getKeyStore() async {
-    final cached = _keyStore;
-    if (cached != null) return cached;
+  Future<JsonWebKeyStore> _keyFor(String kid) async {
+    final cached = _keys;
+    final fresh =
+        cached != null && _age.elapsed - _keysAt! < const Duration(minutes: 10);
+    if (fresh) {
+      final known = cached[kid];
+      if (known != null) return known;
+    }
+    var work = _loadingKeys;
+    if (work == null) {
+      if (fresh) {
+        final last = _lastForced;
+        if (last != null && _age.elapsed - last < const Duration(seconds: 30)) {
+          throw const OidcValidationException('Unrecognized key id');
+        }
+        _lastForced = _age.elapsed;
+      }
+      work = _fetchKeys();
+      _loadingKeys = work;
+    }
+    try {
+      final current = await work;
+      final match = current[kid];
+      if (match == null) {
+        throw const OidcValidationException('Unrecognized key id');
+      }
+      return match;
+    } finally {
+      if (identical(_loadingKeys, work)) _loadingKeys = null;
+    }
+  }
 
+  Future<Map<String, JsonWebKeyStore>> _fetchKeys() async {
     final config = await configuration;
-    final response = await _httpClient.get(config.jwksUri);
+    final response = await _get(
+      config.jwksUri,
+    ).timeout(const Duration(seconds: 10));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw OidcValidationException('OIDC JWKS failed: ${response.statusCode}');
     }
@@ -131,30 +231,51 @@ class OidcIdTokenValidator {
       throw const OidcValidationException('OIDC JWKS contains no keys');
     }
 
-    final store = JsonWebKeyStore();
-    for (final rawKey in rawKeys) {
-      if (rawKey is! Map<String, dynamic>) {
-        throw const OidcValidationException('OIDC JWKS contains invalid key');
+    final stores = <String, JsonWebKeyStore>{};
+    final seen = <String>{};
+    for (final raw in rawKeys) {
+      if (raw is! Map<String, dynamic>) {
+        throw const OidcValidationException('Invalid JWK');
       }
-      store.addKey(JsonWebKey.fromJson(rawKey));
+      final id = raw['kid'];
+      if (id is! String || id.trim().isEmpty || !seen.add(id)) {
+        throw const OidcValidationException('Invalid or duplicate key id');
+      }
+      if (raw['kty'] != 'RSA' || raw['alg'] != 'RS256' || raw['use'] != 'sig') {
+        continue;
+      }
+      if (raw['n'] is! String ||
+          raw['e'] is! String ||
+          (raw.containsKey('key_ops') &&
+              (raw['key_ops'] is! List ||
+                  !(raw['key_ops'] as List).contains('verify')))) {
+        throw const OidcValidationException('Invalid verification key');
+      }
+      final publicKey = JsonWebKey.fromJson({
+        for (final name in ['kid', 'alg', 'use', 'kty', 'n', 'e'])
+          name: raw[name],
+      });
+      stores[id] = JsonWebKeyStore()..addKey(publicKey);
     }
-    _keyStore = store;
-    return store;
+    if (stores.isEmpty) {
+      throw const OidcValidationException('No verification keys');
+    }
+    _keys = stores;
+    _keysAt = _age.elapsed;
+    return stores;
   }
 
   void _validateIssuer(Object? value) {
-    if (value?.toString() != _issuer.toString()) {
+    if (value != _issuer.toString()) {
       throw const OidcValidationException('Invalid id_token issuer');
     }
   }
 
   void _validateAudience(Object? value) {
-    final audiences = switch (value) {
-      final List<Object?> values => values.map((item) => item.toString()),
-      final String audience => <String>[audience],
-      _ => const <String>[],
-    };
-    if (!audiences.contains(_clientId)) {
+    final single =
+        value == _clientId ||
+        (value is List && value.length == 1 && value.single == _clientId);
+    if (!single) {
       throw const OidcValidationException('Invalid id_token audience');
     }
   }
@@ -167,27 +288,24 @@ class OidcIdTokenValidator {
     }
 
     final nbf = _intClaim(claims['nbf']);
-    if (nbf != null && nbf > now + _clockSkewSeconds) {
+    if (claims.containsKey('nbf') &&
+        (nbf == null || nbf > now + _clockSkewSeconds || nbf >= exp)) {
       throw const OidcValidationException('id_token not yet valid');
     }
 
     final iat = _intClaim(claims['iat']);
-    if (iat != null && iat > now + _clockSkewSeconds) {
+    if (iat == null || iat >= exp || iat > now + _clockSkewSeconds) {
       throw const OidcValidationException('id_token issued in the future');
     }
   }
 
   void _validateNonce(Object? value, String expectedNonce) {
-    if (value?.toString() != expectedNonce) {
+    if (value != expectedNonce) {
       throw const OidcValidationException('Invalid id_token nonce');
     }
   }
 
-  int? _intClaim(Object? value) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    return int.tryParse(value?.toString() ?? '');
-  }
+  int? _intClaim(Object? value) => value is int ? value : null;
 
   static Map<String, dynamic> _decodeObject(String body, String label) {
     try {

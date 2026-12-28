@@ -563,6 +563,8 @@ class HomePageController extends ChangeNotifier {
 
   String _localizeGenerationError(AppLocalizations l10n, String error) {
     switch (error) {
+      case 'queued_send_failed':
+        return l10n.generationInterrupted;
       case 'audio_attachment_unsupported':
         return l10n.homePageAudioAttachmentUnsupported;
       default:
@@ -1188,12 +1190,13 @@ class HomePageController extends ChangeNotifier {
             !identical(_scrollCtrl, activeScrollController)) {
           return;
         }
-        await _convoFadeController.forward();
+        await _convoFadeController.forward().orCancel;
       } catch (_) {}
     } else {
       // Desktop uses the same prepare/commit atomicity as mobile, without
       // fade: current conversation/selection stay unchanged until commit.
       await _flushProgressSilently();
+      if (serial != _switchSerial) return;
       try {
         _convoFadeController.stop();
         _convoFadeController.value = 1.0;
@@ -1209,6 +1212,7 @@ class HomePageController extends ChangeNotifier {
 
     if (isDesktopPlatform) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_context.mounted || serial != _switchSerial) return;
         _inputFocus.requestFocus();
       });
     }
@@ -1216,13 +1220,13 @@ class HomePageController extends ChangeNotifier {
 
   Future<void> _reverseConvoFade() async {
     try {
-      await _convoFadeController.reverse();
+      await _convoFadeController.reverse().orCancel;
     } catch (_) {}
   }
 
   Future<void> _forwardConvoFade() async {
     try {
-      await _convoFadeController.forward();
+      await _convoFadeController.forward().orCancel;
     } catch (_) {}
   }
 
@@ -1236,27 +1240,32 @@ class HomePageController extends ChangeNotifier {
     bool preserveDraft = false,
   }) async {
     // Cancel any in-flight conversation switch fetch.
-    _switchSerial++;
+    final serial = ++_switchSerial;
     _warmupSerial++;
     _selectionEpoch++;
     try {
       await _viewModel.flushCurrentConversationProgress();
     } catch (_) {}
+    if (!_context.mounted || serial != _switchSerial) return;
     _exitUserMessageEdit(clearDraft: !preserveDraft);
     if (!isDesktopPlatform) {
       try {
-        await _convoFadeController.reverse();
+        await _convoFadeController.reverse().orCancel;
       } catch (_) {}
     }
+    if (!_context.mounted || serial != _switchSerial) return;
     await _createNewConversation(preserveDraft: preserveDraft);
+    if (!_context.mounted || serial != _switchSerial) return;
     if (!isDesktopPlatform) {
       try {
         await WidgetsBinding.instance.endOfFrame;
-        await _convoFadeController.forward();
+        if (!_context.mounted || serial != _switchSerial) return;
+        await _convoFadeController.forward().orCancel;
       } catch (_) {}
     }
     if (isDesktopPlatform) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_context.mounted || serial != _switchSerial) return;
         _inputFocus.requestFocus();
       });
     }
@@ -2956,6 +2965,7 @@ class HomePageController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _switchSerial++;
     if (_scheduledExecutor case final executor?) {
       ScheduledTasksService.instance.detach(executor);
     }

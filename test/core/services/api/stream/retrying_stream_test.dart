@@ -22,6 +22,71 @@ AutoRetryOptions _fastRetry({int maxRetries = 3}) {
 }
 
 void main() {
+  test('stopping while onRetry awaits suppresses both UI events', () async {
+    var cancelled = false;
+    var attempts = 0;
+    final seen = <int>[];
+    final stream = retryingStream<int>(
+      options: _fastRetry(),
+      isCancelled: () => cancelled,
+      shouldRetry: (_) => true,
+      attempt: (_) async* {
+        attempts++;
+        throw Exception('offline');
+      },
+      onRetry: (_, _, _) async {
+        cancelled = true;
+      },
+      retryEvent: (_, _, _) => -1,
+      attemptStartEvent: () => -2,
+    );
+    await expectLater(
+      stream.forEach(seen.add),
+      throwsA(isA<http.ClientException>()),
+    );
+    expect(seen, isEmpty);
+    expect(attempts, 1);
+  });
+
+  test(
+    'cancelling mid-stream drops late items and completes cancel cleanly',
+    () async {
+      var cancelled = false;
+      final gate = Completer<void>();
+      final seen = <int>[];
+      final stream = retryingStream<int>(
+        options: _fastRetry(),
+        isCancelled: () => cancelled,
+        shouldRetry: (_) => true,
+        attempt: (_) async* {
+          yield 1;
+          await gate.future;
+          yield 2;
+        },
+      );
+      final first = Completer<void>();
+      final sub = stream.listen((value) {
+        seen.add(value);
+        if (!first.isCompleted) first.complete();
+      });
+      await first.future;
+      cancelled = true;
+      final cancelFuture = sub.cancel();
+      gate.complete();
+      await cancelFuture;
+      expect(seen, [1]);
+    },
+  );
+
+  test('auth errors never retry through network keywords', () {
+    for (final status in [401, 403]) {
+      expect(
+        shouldRetryError(Exception('HTTP $status: timeout'), _fastRetry()),
+        isFalse,
+      );
+    }
+  });
+
   test('fails then succeeds on the next attempt', () async {
     var attempts = 0;
     final values = await retryingStream<int>(

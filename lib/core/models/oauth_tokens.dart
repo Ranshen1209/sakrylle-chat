@@ -9,8 +9,11 @@ class OAuthTokens {
   final String? scope;
   final String? idToken;
   final String? tokenType;
+  final List<String> additionalAccessTokens;
+  final int? groupId;
+  final int receivedAt;
 
-  const OAuthTokens({
+  OAuthTokens({
     required this.accessToken,
     this.refreshToken,
     required this.expiresIn,
@@ -18,26 +21,39 @@ class OAuthTokens {
     this.scope,
     this.idToken,
     this.tokenType = 'Bearer',
-  });
+    this.additionalAccessTokens = const [],
+    this.groupId,
+  }) : receivedAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   /// When the access token expires (Unix timestamp in seconds).
-  int get accessTokenExpiresAt =>
-      DateTime.now().millisecondsSinceEpoch ~/ 1000 + expiresIn;
+  int get accessTokenExpiresAt => receivedAt + expiresIn;
 
   /// When the refresh token expires (Unix timestamp in seconds), or null.
   int? get refreshTokenExpiresAt => refreshTokenExpiresIn != null
-      ? DateTime.now().millisecondsSinceEpoch ~/ 1000 + refreshTokenExpiresIn!
+      ? receivedAt + refreshTokenExpiresIn!
       : null;
+
+  /// Rotation may shorten the session, but must never extend it.
+  int? cappedRefreshTokenExpiresAt(int? previous) {
+    final next = refreshTokenExpiresAt;
+    if (previous == null) return next;
+    return next == null || previous < next ? previous : next;
+  }
 
   factory OAuthTokens.fromJson(Map<String, dynamic> json) {
     return OAuthTokens(
       accessToken: json['access_token'] as String? ?? '',
       refreshToken: json['refresh_token'] as String?,
-      expiresIn: json['expires_in'] as int? ?? 86400,
+      expiresIn: json['expires_in'] as int,
+      groupId: (json['group'] as Map?)?['id'] as int?,
+      additionalAccessTokens: [
+        for (final entry in (json['additional_tokens'] as List? ?? const []))
+          (entry as Map)['access_token'] as String,
+      ],
       refreshTokenExpiresIn: json['refresh_token_expires_in'] as int?,
       scope: json['scope'] as String?,
       idToken: json['id_token'] as String?,
-      tokenType: json['token_type'] as String? ?? 'Bearer',
+      tokenType: json['token_type'] as String?,
     );
   }
 

@@ -13,14 +13,21 @@ void main() {
 
   late JsonWebKey key;
 
-  setUp(() {
-    key = JsonWebKey.symmetric(
-      key: BigInt.parse('1234567890123456789012345678901234567890'),
-      keyId: 'test-key',
-    );
+  JsonWebKey ephemeral(String id) => JsonWebKey.fromJson({
+    ...JsonWebKey.generate('RS256', keyBitLength: 2048).toJson(),
+    'kid': id,
+    'use': 'sig',
+    'alg': 'RS256',
   });
 
-  OidcIdTokenValidator validatorFor(JsonWebKey jwk) {
+  setUp(() {
+    key = ephemeral('test-key');
+  });
+
+  OidcIdTokenValidator validatorFor(
+    JsonWebKey jwk, {
+    JsonWebKey Function()? currentKey,
+  }) {
     return OidcIdTokenValidator(
       issuer: issuer,
       clientId: clientId,
@@ -31,16 +38,22 @@ void main() {
               'issuer': issuer,
               'authorization_endpoint': '$issuer/oauth/authorize',
               'token_endpoint': '$issuer/oauth/token',
-              'jwks_uri': '$issuer/oauth/jwks',
+              'jwks_uri': '$issuer/.well-known/jwks.json',
               'revocation_endpoint': '$issuer/oauth/revoke',
             }),
             200,
           );
         }
-        if (request.url.path == '/oauth/jwks') {
+        if (request.url.path == '/.well-known/jwks.json') {
+          final published = currentKey?.call() ?? jwk;
           return http.Response(
             jsonEncode({
-              'keys': [jwk.toJson()],
+              'keys': [
+                {
+                  for (final name in ['kid', 'use', 'alg', 'kty', 'n', 'e'])
+                    name: published.toJson()[name],
+                },
+              ],
             }),
             200,
           );
@@ -53,7 +66,8 @@ void main() {
   String signClaims(Map<String, Object?> claims, JsonWebKey jwk) {
     final builder = JsonWebSignatureBuilder()
       ..jsonContent = claims
-      ..addRecipient(jwk, algorithm: 'HS256')
+      ..addRecipient(jwk, algorithm: 'RS256')
+      ..setProtectedHeader('kid', jwk.toJson()['kid'])
       ..setProtectedHeader('typ', 'JWT');
     return builder.build().toCompactSerialization();
   }
@@ -69,6 +83,30 @@ void main() {
       'nonce': nonce,
     };
   }
+
+  test('a new kid coalesces concurrent JWKS reloads', () async {
+    var reads = 0;
+    var active = key;
+    final validator = validatorFor(
+      key,
+      currentKey: () {
+        reads++;
+        return active;
+      },
+    );
+    await validator.verifyIdToken(idToken: signClaims(validClaims(), active));
+    active = ephemeral('rotated');
+    final next = signClaims(validClaims(), active);
+    await Future.wait(
+      List.generate(8, (_) => validator.verifyIdToken(idToken: next)),
+    );
+    expect(reads, 2);
+    await expectLater(
+      validator.verifyIdToken(idToken: signClaims(validClaims(), key)),
+      throwsA(isA<OidcValidationException>()),
+    );
+    expect(reads, 2);
+  });
 
   test(
     'accepts a signed id_token with matching issuer audience and nonce',
@@ -95,10 +133,7 @@ void main() {
   });
 
   test('rejects a token signed by an unknown key', () async {
-    final otherKey = JsonWebKey.symmetric(
-      key: BigInt.parse('9988776655443322110099887766554433221100'),
-      keyId: 'other-key',
-    );
+    final otherKey = ephemeral('other-key');
     final token = signClaims(validClaims(), otherKey);
 
     expect(

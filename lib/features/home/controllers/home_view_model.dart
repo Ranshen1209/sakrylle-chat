@@ -119,6 +119,11 @@ class HomeViewModel extends ChangeNotifier {
     _chatActions.onMessagesChanged = _onMessagesChanged;
     _chatActions.onSendPairAppended = () => onScrollToBottom?.call();
     _chatActions.onLoadingChanged = _onLoadingChanged;
+    _chatActions.onCompletedAndDetached = (id) {
+      if (_isDrainingQueuedInput || _queuedInput?.conversationId != id) return;
+      _readyQueue = _queuedInput;
+      unawaited(_drainQueuedInputIfReady(id));
+    };
     _chatActions.onContentUpdated = _onContentUpdated;
     _chatActions.onStreamError = _onStreamError;
     _chatActions.onMaybeGenerateTitle = _onMaybeGenerateTitle;
@@ -150,6 +155,8 @@ class HomeViewModel extends ChangeNotifier {
   @visibleForTesting
   ChatActions get debugChatActions => _chatActions;
   QueuedChatInput? _queuedInput;
+  QueuedChatInput? _readyQueue;
+  bool _creatingForSend = false;
   bool _isDrainingQueuedInput = false;
 
   /// Function to get localized title
@@ -250,9 +257,6 @@ class HomeViewModel extends ChangeNotifier {
 
   void _onLoadingChanged(String conversationId, bool loading) {
     notifyListeners();
-    if (!loading) {
-      unawaited(_drainQueuedInputIfReady(conversationId));
-    }
   }
 
   void _onContentUpdated(String messageId, String content, int totalTokens) {
@@ -412,8 +416,13 @@ class HomeViewModel extends ChangeNotifier {
 
     final conversation = currentConversation;
     if (conversation == null) {
-      // Create new conversation first
-      await createNewConversation();
+      if (_creatingForSend) return ChatInputSubmissionResult.rejected;
+      _creatingForSend = true;
+      try {
+        await createNewConversation();
+      } finally {
+        _creatingForSend = false;
+      }
     }
 
     if (currentConversation == null) {
@@ -422,10 +431,15 @@ class HomeViewModel extends ChangeNotifier {
     }
 
     final activeConversation = currentConversation!;
+    if (_chatActions.isStopping(activeConversation.id) ||
+        _queuedInput?.conversationId == activeConversation.id) {
+      return ChatInputSubmissionResult.rejected;
+    }
     if (_chatController.isConversationLoading(activeConversation.id)) {
       if (_queuedInput != null) {
         return ChatInputSubmissionResult.rejected;
       }
+      _readyQueue = null;
       _queuedInput = QueuedChatInput(
         conversationId: activeConversation.id,
         input: _cloneInput(input),
@@ -443,6 +457,7 @@ class HomeViewModel extends ChangeNotifier {
   ChatInputData? cancelCurrentQueuedInput() {
     final queued = currentQueuedInput;
     if (queued == null || _isDrainingQueuedInput) return null;
+    _readyQueue = null;
     _queuedInput = null;
     notifyListeners();
     return _cloneInput(queued.input);
@@ -501,24 +516,29 @@ class HomeViewModel extends ChangeNotifier {
     final queued = _queuedInput;
     final conversation = currentConversation;
     if (queued == null || conversation == null) return;
+    if (!identical(_readyQueue, queued) || !_contextProvider.mounted) return;
     if (queued.conversationId != conversationId ||
         conversation.id != conversationId) {
       return;
     }
     if (_chatController.isConversationLoading(conversationId)) return;
 
+    if (_chatActions.isSendInFlight(conversationId)) return;
     _isDrainingQueuedInput = true;
-    _queuedInput = null;
-    notifyListeners();
-
-    final input = queued.input;
-    final success = await _sendMessageToConversation(input, conversation);
-    if (!success) {
-      _queuedInput = queued;
+    _readyQueue = null;
+    try {
+      notifyListeners();
+      final accepted = await _sendMessageToConversation(
+        queued.input,
+        conversation,
+      );
+      if (accepted && identical(_queuedInput, queued)) _queuedInput = null;
+    } catch (_) {
+      if (_contextProvider.mounted) onError?.call('queued_send_failed');
+    } finally {
+      _isDrainingQueuedInput = false;
+      if (_contextProvider.mounted) notifyListeners();
     }
-
-    _isDrainingQueuedInput = false;
-    notifyListeners();
   }
 
   /// Regenerate response at a specific message.

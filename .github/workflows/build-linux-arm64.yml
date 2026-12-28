@@ -234,7 +234,7 @@ jobs:
           Version:        ${VERSION_NUMBER}
           Release:        1%{?dist}
           Summary:        Sakrylle Chat
-          License:        MIT
+          License:        AGPL-3.0-only
           Source0:        %{name}-%{version}.tar.gz
           BuildArch:      aarch64
           Requires:       gtk3, libstdc++ >= 6, mesa-libGLU, gstreamer1, gstreamer1-plugins-base, glib2, glibc, webkit2gtk4.1
